@@ -1,10 +1,13 @@
 -- SaveMyOled / Pacific Drive
 -- Hotbar shows on equip. Health shows on damage/heal. Separate idle.
+-- Fade timing matches sub2 (FadeInSeconds / FadeOutSeconds).
 return {
     IdleSeconds = 3.0,
 
-    PollMs = 100,
+    PollMs = 33,
     RebindMs = 5000,
+    FadeInSeconds = 0.35,
+    FadeOutSeconds = 0.55,
 
     -- hotbar only (equip)
     HotbarClasses = {

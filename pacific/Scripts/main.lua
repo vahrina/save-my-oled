@@ -8,7 +8,7 @@
 
   No SetPlayerHealthChangePerSecond hook (fires every tick = spam).
   No key binds.
-  Hide = RenderOpacity 0. Always keep Visibility Visible
+  Hide = RenderOpacity lerp to 0 (sub2-style fade). Always keep Visibility Visible
   (old builds left Visibility=Hidden; opacity alone cannot undo that).
   Re-assert opacity every poll — game Fade_In fights us.
 ]]
@@ -17,9 +17,11 @@ local config = require("config")
 
 local MOD = "[SaveMyOled]"
 local VIS_VISIBLE = 0 -- ESlateVisibility::Visible
+local MAX_DT = 0.25
 
 local lastHotbar = 0
 local lastHealth = 0
+local lastTick = os.clock()
 local hotbarHidden = false
 local healthHidden = false
 local missionHidden = true
@@ -29,6 +31,7 @@ local hotbarWidgets = {}
 local healthWidgets = {}
 local missionWidgets = {}
 local alwaysHideWidgets = {} -- [fullName]=widget — forever opacity 0
+local fadeStates = {} -- [fullName]={ alpha, applied } — sub2 hud.fade style
 local loggedTrack = {}
 
 local hotbarContainer = nil
@@ -123,22 +126,75 @@ local function isLiveHudInstance(full)
     return true
 end
 
+local function setOpacity(widget, value)
+    pcall(function()
+        widget:SetRenderOpacity(value)
+    end)
+end
+
+local function ensureVisible(widget)
+    pcall(function()
+        widget:SetVisibility(VIS_VISIBLE)
+    end)
+end
+
+-- snap opacity (always-hide / boot). No lerp.
 local function apply(widget, wantHidden)
     if not widget or not widget:IsValid() then
         return
     end
-    -- always Visible so ticks + so we undo prior SetVisibility(Hidden)
-    pcall(function()
-        widget:SetVisibility(VIS_VISIBLE)
-    end)
-    pcall(function()
-        widget:SetRenderOpacity(wantHidden and 0.0 or 1.0)
-    end)
+    ensureVisible(widget)
+    setOpacity(widget, wantHidden and 0.0 or 1.0)
 end
 
+-- snap + reset fade state (boot / always-hide only — never mid-fade rebind)
 local function applyBucket(bucket, wantHidden)
-    for _, w in pairs(bucket) do
+    for full, w in pairs(bucket) do
         apply(w, wantHidden)
+        fadeStates[full] = { alpha = wantHidden and 0.0 or 1.0, applied = wantHidden and 0.0 or 1.0 }
+    end
+end
+
+-- sub2-style fade. No GetRenderOpacity — native call can crash on PD UE4.
+local function fadeWidget(full, widget, show, dt)
+    if not widget or not widget:IsValid() then
+        return
+    end
+
+    local state = fadeStates[full]
+    if not state then
+        -- start from hidden so first show eases in (avoids pop)
+        state = { alpha = 0.0, applied = nil }
+        fadeStates[full] = state
+    end
+
+    local target = show and 1.0 or 0.0
+    local duration = show and (config.FadeInSeconds or 0.35) or (config.FadeOutSeconds or 0.55)
+    if not duration or duration <= 0 then
+        state.alpha = target
+    else
+        -- ease toward target; direction change keeps current alpha (no snap)
+        local step = dt / duration
+        if state.alpha < target then
+            state.alpha = math.min(target, state.alpha + step)
+        elseif state.alpha > target then
+            state.alpha = math.max(target, state.alpha - step)
+        end
+        -- softstep near ends — less stair-step at 33ms poll
+        if math.abs(state.alpha - target) < 0.02 then
+            state.alpha = target
+        end
+    end
+
+    -- always re-assert (game fade fights us). never GetRenderOpacity on PD.
+    ensureVisible(widget)
+    setOpacity(widget, state.alpha)
+    state.applied = state.alpha
+end
+
+local function fadeBucket(bucket, show, dt)
+    for full, w in pairs(bucket) do
+        fadeWidget(full, w, show, dt)
     end
 end
 
@@ -385,10 +441,7 @@ local function rebind()
     bindHealthReceiver()
     bindUiManager()
 
-    -- re-assert opacity after rebind (mod reload can leave widgets at 0)
-    applyBucket(hotbarWidgets, hotbarHidden)
-    applyBucket(healthWidgets, healthHidden)
-    applyBucket(missionWidgets, missionHidden)
+    -- do NOT snap faded buckets here — resets mid-lerp every RebindMs (jank)
     applyBucket(alwaysHideWidgets, true)
 end
 
@@ -443,7 +496,7 @@ local function pollHealth()
     end
 end
 
-local function tickGroup(bucket, hiddenFlag, lastAct, label)
+local function tickGroup(bucket, hiddenFlag, lastAct, label, dt)
     local count = 0
     for _ in pairs(bucket) do
         count = count + 1
@@ -455,8 +508,7 @@ local function tickGroup(bucket, hiddenFlag, lastAct, label)
     local idle = now() - lastAct
     local wantHidden = idle >= (config.IdleSeconds or 3.0)
 
-    -- always re-assert — game animations overwrite opacity/visibility
-    applyBucket(bucket, wantHidden)
+    fadeBucket(bucket, not wantHidden, dt)
 
     if wantHidden ~= hiddenFlag then
         log(string.format("%s %s n=%d idle=%.1fs", wantHidden and "HIDE" or "SHOW", label, count, idle))
@@ -465,7 +517,7 @@ local function tickGroup(bucket, hiddenFlag, lastAct, label)
 end
 
 -- Live mirror BP_UIManager.HUDExpanded (Tab expand). No linger, no sticky hooks.
-local function tickMissions()
+local function tickMissions(dt)
     local count = 0
     for _ in pairs(missionWidgets) do
         count = count + 1
@@ -491,18 +543,18 @@ local function tickMissions()
     -- HUDExpanded polarity inverted vs Tab peek (true at rest / collapsed)
     setMissionExpanded(not expanded, "hud")
     local wantHidden = expanded
-    applyBucket(missionWidgets, wantHidden)
+    fadeBucket(missionWidgets, not wantHidden, dt)
     if wantHidden ~= missionHidden then
         missionHidden = wantHidden
         log(wantHidden and "HIDE missions" or "SHOW missions")
     end
 end
 
-local function tickHide()
-    hotbarHidden = tickGroup(hotbarWidgets, hotbarHidden, lastHotbar, "hotbar")
-    healthHidden = tickGroup(healthWidgets, healthHidden, lastHealth, "health")
-    tickMissions()
-    -- kick prompt etc — always keep down
+local function tickHide(dt)
+    hotbarHidden = tickGroup(hotbarWidgets, hotbarHidden, lastHotbar, "hotbar", dt)
+    healthHidden = tickGroup(healthWidgets, healthHidden, lastHealth, "health", dt)
+    tickMissions(dt)
+    -- kick prompt etc — always keep down (no fade)
     applyBucket(alwaysHideWidgets, true)
 end
 
@@ -611,6 +663,10 @@ local rebindMs = config.RebindMs or 5000
 
 LoopAsync(pollMs, function()
     ExecuteInGameThread(function()
+        local t = now()
+        local dt = math.min(math.max(t - lastTick, 0), MAX_DT)
+        lastTick = t
+
         rebindAccum = rebindAccum + pollMs
         if rebindAccum >= rebindMs then
             rebindAccum = 0
@@ -618,7 +674,7 @@ LoopAsync(pollMs, function()
         end
         pcall(pollHotbar)
         pcall(pollHealth)
-        pcall(tickHide)
+        pcall(tickHide, dt)
     end)
     return false
 end)
