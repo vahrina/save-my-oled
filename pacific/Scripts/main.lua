@@ -25,6 +25,7 @@ local healthHidden = false
 
 local hotbarWidgets = {}
 local healthWidgets = {}
+local alwaysHideWidgets = {} -- [fullName]=widget — forever opacity 0
 local loggedTrack = {}
 
 local hotbarContainer = nil
@@ -268,6 +269,43 @@ local function bindHealthReceiver()
     end
 end
 
+local function collectAlwaysHide()
+    local seen = {}
+    for _, spec in ipairs(config.AlwaysHide or {}) do
+        local list = FindAllOf(spec.class)
+        if list then
+            for _, parent in pairs(list) do
+                if parent and parent:IsValid() then
+                    local pname = fullNameOf(parent) or ""
+                    if isLiveHudInstance(pname) then
+                        local child = nil
+                        if spec.child then
+                            pcall(function()
+                                child = parent[spec.child]
+                                    or (parent.WidgetTree and parent.WidgetTree[spec.child])
+                            end)
+                        else
+                            child = parent
+                        end
+                        if child and child:IsValid() then
+                            local full = fullNameOf(child)
+                            if full then
+                                seen[full] = true
+                                alwaysHideWidgets[full] = child
+                                if not loggedTrack["always:" .. full] then
+                                    loggedTrack["always:" .. full] = true
+                                    log("always-hide " .. (spec.child or spec.class))
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    prune(alwaysHideWidgets, seen)
+end
+
 local function rebind()
     local seenHotbar = {}
     local seenHealth = {}
@@ -292,6 +330,7 @@ local function rebind()
 
     prune(hotbarWidgets, seenHotbar)
     prune(healthWidgets, seenHealth)
+    collectAlwaysHide()
 
     bindHotbarContainer()
     bindCharacterManager()
@@ -300,6 +339,7 @@ local function rebind()
     -- re-assert opacity after rebind (mod reload can leave widgets at 0)
     applyBucket(hotbarWidgets, hotbarHidden)
     applyBucket(healthWidgets, healthHidden)
+    applyBucket(alwaysHideWidgets, true)
 end
 
 local function pollHotbar()
@@ -377,6 +417,8 @@ end
 local function tickHide()
     hotbarHidden = tickGroup(hotbarWidgets, hotbarHidden, lastHotbar, "hotbar")
     healthHidden = tickGroup(healthWidgets, healthHidden, lastHealth, "health")
+    -- kick prompt etc — always keep down
+    applyBucket(alwaysHideWidgets, true)
 end
 
 local function setupHooks()
@@ -480,6 +522,7 @@ ExecuteInGameThread(function()
     healthHidden = false
     applyBucket(hotbarWidgets, false)
     applyBucket(healthWidgets, false)
+    applyBucket(alwaysHideWidgets, true)
 end)
 
 log("loop started")

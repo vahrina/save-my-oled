@@ -16,6 +16,12 @@ return {
         "UMG_PlayerStatus_C",
     },
 
+    -- always opacity 0 (never show)
+    AlwaysHide = {
+        -- bottom-right kick prompt (child of UMG_GenericActionPrompt)
+        { class = "UMG_GenericActionPrompt_C", child = "Kick" },
+    },
+
     RequireSubstring = "PDP_PlayerHUD_Main",
 
     ExcludeSubstrings = {
