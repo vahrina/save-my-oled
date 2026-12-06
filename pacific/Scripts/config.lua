@@ -1,43 +1,32 @@
--- SaveMyOled / Pacific Drive
--- Hotbar shows on equip. Health shows on damage/heal. Separate idle.
--- Fade timing matches sub2 (FadeInSeconds / FadeOutSeconds).
+-- configuration for each field may be found
+-- here: <https://github.com/vahrina/hide-huds/tree/main/pacific>
 return {
-    IdleSeconds = 3.0,
+	IdleSeconds = 3,
+	PollMs = 33,
+	RebindMs = 5000,
+	FadeInSeconds = 0.35,
+	FadeOutSeconds = 0.55,
+	Debug = false,
 
-    PollMs = 33,
-    RebindMs = 5000,
-    FadeInSeconds = 0.35,
-    FadeOutSeconds = 0.55,
-
-    -- hotbar only (equip)
-    HotbarClasses = {
-        "PDP_HotbarHUD_C",
-    },
-
-    -- health / rad cluster only (damage/heal)
-    HealthClasses = {
-        "UMG_PlayerStatus_C",
-    },
-
-    -- top-right objectives — hidden while collapsed, visible while expanded
-    MissionClasses = {
-        "UMG_Missions_Main_C",
-    },
-
-    -- always opacity 0 (never show)
-    AlwaysHide = {
-        -- bottom-right kick prompt (child of UMG_GenericActionPrompt)
-        { class = "UMG_GenericActionPrompt_C", child = "Kick" },
-    },
-
-    RequireSubstring = "PDP_PlayerHUD_Main",
-
-    ExcludeSubstrings = {
-        "PlayerMenu",
-        "Inventory",
-        "Garage",
-        "RunPlanner",
-        "Console",
-        "UE4SS",
-    },
+	HotbarClasses = {
+		"PDP_HotbarHUD_C",
+	},
+	HealthClasses = {
+		"UMG_PlayerStatus_C",
+	},
+	MissionClasses = {
+		"UMG_Missions_Main_C",
+	},
+	AlwaysHide = {
+		{ class = "UMG_GenericActionPrompt_C", child = "Kick" },
+	},
+	RequireSubstring = "PDP_PlayerHUD_Main",
+	ExcludeSubstrings = {
+		"PlayerMenu",
+		"Inventory",
+		"Garage",
+		"RunPlanner",
+		"Console",
+		"UE4SS",
+	},
 }
