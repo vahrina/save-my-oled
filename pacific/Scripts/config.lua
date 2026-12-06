@@ -16,6 +16,11 @@ return {
         "UMG_PlayerStatus_C",
     },
 
+    -- top-right objectives — hidden while collapsed, visible while expanded
+    MissionClasses = {
+        "UMG_Missions_Main_C",
+    },
+
     -- always opacity 0 (never show)
     AlwaysHide = {
         -- bottom-right kick prompt (child of UMG_GenericActionPrompt)

@@ -22,15 +22,19 @@ local lastHotbar = 0
 local lastHealth = 0
 local hotbarHidden = false
 local healthHidden = false
+local missionHidden = true
+local missionExpanded = false -- sticky: true after expand, false after collapse
 
 local hotbarWidgets = {}
 local healthWidgets = {}
+local missionWidgets = {}
 local alwaysHideWidgets = {} -- [fullName]=widget — forever opacity 0
 local loggedTrack = {}
 
 local hotbarContainer = nil
 local characterManager = nil
 local healthReceiver = nil
+local uiManager = nil -- BP_UIManager — HUDExpanded is live Tab expand state
 
 local prevHotbarSel = nil
 local prevHotbarSig = nil
@@ -75,6 +79,14 @@ local function markHealth(reason)
         lastHealthLog = now()
         log("health: " .. reason)
     end
+end
+
+local function setMissionExpanded(expanded, reason)
+    if missionExpanded == expanded then
+        return
+    end
+    missionExpanded = expanded
+    log("missions: " .. (expanded and "expanded" or "collapsed") .. (reason and (" (" .. reason .. ")") or ""))
 end
 
 local function fullNameOf(obj)
@@ -269,6 +281,32 @@ local function bindHealthReceiver()
     end
 end
 
+local function bindUiManager()
+    if uiManager and uiManager:IsValid() then
+        return
+    end
+    uiManager = nil
+    local list = FindAllOf("BP_UIManager_C")
+    if not list then
+        return
+    end
+    for _, m in pairs(list) do
+        if m and m:IsValid() then
+            local name = fullNameOf(m) or ""
+            if string.find(name, "Transient", 1, true) then
+                local ok, expanded = pcall(function()
+                    return m.HUDExpanded
+                end)
+                if ok and type(expanded) == "boolean" then
+                    uiManager = m
+                    log("bound BP_UIManager")
+                    return
+                end
+            end
+        end
+    end
+end
+
 local function collectAlwaysHide()
     local seen = {}
     for _, spec in ipairs(config.AlwaysHide or {}) do
@@ -309,12 +347,16 @@ end
 local function rebind()
     local seenHotbar = {}
     local seenHealth = {}
+    local seenMission = {}
 
     for _, className in ipairs(config.HotbarClasses or {}) do
         collectClass(className, hotbarWidgets)
     end
     for _, className in ipairs(config.HealthClasses or {}) do
         collectClass(className, healthWidgets)
+    end
+    for _, className in ipairs(config.MissionClasses or {}) do
+        collectClass(className, missionWidgets)
     end
 
     for full, w in pairs(hotbarWidgets) do
@@ -327,18 +369,26 @@ local function rebind()
             seenHealth[full] = true
         end
     end
+    for full, w in pairs(missionWidgets) do
+        if w and w:IsValid() then
+            seenMission[full] = true
+        end
+    end
 
     prune(hotbarWidgets, seenHotbar)
     prune(healthWidgets, seenHealth)
+    prune(missionWidgets, seenMission)
     collectAlwaysHide()
 
     bindHotbarContainer()
     bindCharacterManager()
     bindHealthReceiver()
+    bindUiManager()
 
     -- re-assert opacity after rebind (mod reload can leave widgets at 0)
     applyBucket(hotbarWidgets, hotbarHidden)
     applyBucket(healthWidgets, healthHidden)
+    applyBucket(missionWidgets, missionHidden)
     applyBucket(alwaysHideWidgets, true)
 end
 
@@ -414,9 +464,44 @@ local function tickGroup(bucket, hiddenFlag, lastAct, label)
     return wantHidden
 end
 
+-- Live mirror BP_UIManager.HUDExpanded (Tab expand). No linger, no sticky hooks.
+local function tickMissions()
+    local count = 0
+    for _ in pairs(missionWidgets) do
+        count = count + 1
+    end
+    if count == 0 then
+        return
+    end
+
+    if not uiManager or not uiManager:IsValid() then
+        bindUiManager()
+    end
+
+    local expanded = false
+    if uiManager and uiManager:IsValid() then
+        local ok, v = pcall(function()
+            return uiManager.HUDExpanded
+        end)
+        if ok and v == true then
+            expanded = true
+        end
+    end
+
+    -- HUDExpanded polarity inverted vs Tab peek (true at rest / collapsed)
+    setMissionExpanded(not expanded, "hud")
+    local wantHidden = expanded
+    applyBucket(missionWidgets, wantHidden)
+    if wantHidden ~= missionHidden then
+        missionHidden = wantHidden
+        log(wantHidden and "HIDE missions" or "SHOW missions")
+    end
+end
+
 local function tickHide()
     hotbarHidden = tickGroup(hotbarWidgets, hotbarHidden, lastHotbar, "hotbar")
     healthHidden = tickGroup(healthWidgets, healthHidden, lastHealth, "health")
+    tickMissions()
     -- kick prompt etc — always keep down
     applyBucket(alwaysHideWidgets, true)
 end
@@ -479,11 +564,34 @@ local function setupHooks()
         end)
         log("hook ok filter-dmg")
     end)
+
+    -- HUDExpanded on BP_UIManager is polled each tick; optional hook for snappier log
+    pcall(function()
+        RegisterHook("/Game/Systems/Managers/BP_UIManager.BP_UIManager_C:SetHudExpanded", function(_, expanded)
+            local v = expanded
+            if type(v) ~= "boolean" and v ~= nil then
+                local ok, x = pcall(function()
+                    if v.get then
+                        return v:get()
+                    end
+                    return nil
+                end)
+                if ok then
+                    v = x
+                end
+            end
+            if type(v) == "boolean" then
+                setMissionExpanded(not v, "set-hud")
+            end
+        end)
+        log("hook ok SetHudExpanded")
+    end)
 end
 
 log("loading")
 markHotbar("boot")
 markHealth("boot")
+missionExpanded = false
 setupHooks()
 
 pcall(function()
@@ -520,8 +628,10 @@ ExecuteInGameThread(function()
     -- force visible on first bind after load/reload
     hotbarHidden = false
     healthHidden = false
+    missionHidden = true
     applyBucket(hotbarWidgets, false)
     applyBucket(healthWidgets, false)
+    applyBucket(missionWidgets, true)
     applyBucket(alwaysHideWidgets, true)
 end)
 
