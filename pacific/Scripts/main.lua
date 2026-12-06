@@ -1,0 +1,485 @@
+--[[
+  SaveMyOled for Pacific Drive
+
+  Separate idle:
+    - hotbar — equip / HotbarContainer hooks
+    - health — poll HealthChangePerSecond / AccumHealthInLastSecond
+               + FilterPlayerDamage / ApplyFallDamage hooks only
+
+  No SetPlayerHealthChangePerSecond hook (fires every tick = spam).
+  No key binds.
+  Hide = RenderOpacity 0. Always keep Visibility Visible
+  (old builds left Visibility=Hidden; opacity alone cannot undo that).
+  Re-assert opacity every poll — game Fade_In fights us.
+]]
+
+local config = require("config")
+
+local MOD = "[SaveMyOled]"
+local VIS_VISIBLE = 0 -- ESlateVisibility::Visible
+
+local lastHotbar = 0
+local lastHealth = 0
+local hotbarHidden = false
+local healthHidden = false
+
+local hotbarWidgets = {}
+local healthWidgets = {}
+local loggedTrack = {}
+
+local hotbarContainer = nil
+local characterManager = nil
+local healthReceiver = nil
+
+local prevHotbarSel = nil
+local prevHotbarSig = nil
+local prevHps = nil
+local prevAccum = nil
+local hooksReady = false
+local lastHealthLog = 0
+
+local function log(msg)
+    print(string.format("%s %s\n", MOD, msg))
+end
+
+local function now()
+    return os.clock()
+end
+
+local function lower(s)
+    return string.lower(s or "")
+end
+
+local function containsAny(hay, list)
+    hay = lower(hay)
+    for _, sub in ipairs(list or {}) do
+        if sub ~= "" and string.find(hay, lower(sub), 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function markHotbar(reason)
+    lastHotbar = now()
+    if reason then
+        log("hotbar: " .. reason)
+    end
+end
+
+local function markHealth(reason)
+    lastHealth = now()
+    -- rate-limit health logs (hook/poll can still be chatty)
+    if reason and (now() - lastHealthLog) > 0.5 then
+        lastHealthLog = now()
+        log("health: " .. reason)
+    end
+end
+
+local function fullNameOf(obj)
+    local ok, name = pcall(function()
+        return obj:GetFullName()
+    end)
+    return ok and name or nil
+end
+
+local function classNameOf(obj)
+    local ok, name = pcall(function()
+        local c = obj:GetClass()
+        if c and c:IsValid() then
+            return c:GetFName():ToString()
+        end
+        return nil
+    end)
+    return ok and name or nil
+end
+
+local function isLiveHudInstance(full)
+    if not full then
+        return false
+    end
+    if not string.find(full, "Transient", 1, true) then
+        return false
+    end
+    if config.RequireSubstring and not string.find(full, config.RequireSubstring, 1, true) then
+        return false
+    end
+    if containsAny(full, config.ExcludeSubstrings) then
+        return false
+    end
+    return true
+end
+
+local function apply(widget, wantHidden)
+    if not widget or not widget:IsValid() then
+        return
+    end
+    -- always Visible so ticks + so we undo prior SetVisibility(Hidden)
+    pcall(function()
+        widget:SetVisibility(VIS_VISIBLE)
+    end)
+    pcall(function()
+        widget:SetRenderOpacity(wantHidden and 0.0 or 1.0)
+    end)
+end
+
+local function applyBucket(bucket, wantHidden)
+    for _, w in pairs(bucket) do
+        apply(w, wantHidden)
+    end
+end
+
+local function remember(bucket, widget)
+    local full = fullNameOf(widget)
+    if not full then
+        return
+    end
+    bucket[full] = widget
+    if not loggedTrack[full] then
+        loggedTrack[full] = true
+        log(string.format("track %s", classNameOf(widget) or "?"))
+    end
+end
+
+local function collectClass(className, bucket)
+    local list = FindAllOf(className)
+    if not list then
+        return
+    end
+    for _, w in pairs(list) do
+        if w and w:IsValid() then
+            local full = fullNameOf(w)
+            if isLiveHudInstance(full) then
+                remember(bucket, w)
+            end
+        end
+    end
+end
+
+local function prune(bucket, seen)
+    for full, _ in pairs(bucket) do
+        if not seen[full] then
+            bucket[full] = nil
+        end
+    end
+end
+
+local function hotbarSignature(container)
+    if not container or not container:IsValid() then
+        return nil
+    end
+    local parts = {}
+    local ok, sel = pcall(function()
+        return container.CurSelected
+    end)
+    if ok and sel ~= nil then
+        parts[#parts + 1] = "sel=" .. tostring(sel)
+    end
+    pcall(function()
+        local shortcuts = container.Shortcuts
+        if not shortcuts or not shortcuts.GetArrayNum then
+            return
+        end
+        local n = shortcuts:GetArrayNum()
+        if type(n) ~= "number" then
+            return
+        end
+        for i = 1, math.min(n, 12) do
+            local okE, elem = pcall(function()
+                return shortcuts:Get(i)
+            end)
+            local itemId = "empty"
+            if okE and elem and type(elem) == "userdata" then
+                pcall(function()
+                    local item = elem.ShortcutItem
+                    if (not item or not item:IsValid()) and elem.GetShortcutItem then
+                        item = elem:GetShortcutItem()
+                    end
+                    if item and item:IsValid() then
+                        itemId = classNameOf(item) or "item"
+                    end
+                end)
+            end
+            parts[#parts + 1] = "s" .. i .. "=" .. itemId
+        end
+    end)
+    if #parts == 0 then
+        return nil
+    end
+    return table.concat(parts, "|")
+end
+
+local function bindHotbarContainer()
+    local list = FindAllOf("HotbarContainer") or FindAllOf("BP_HotbarContainer_C")
+    if not list then
+        return
+    end
+    for _, c in pairs(list) do
+        if c and c:IsValid() then
+            local name = fullNameOf(c) or ""
+            if string.find(name, "MainCharacterManager", 1, true) then
+                local ok, sel = pcall(function()
+                    return c.CurSelected
+                end)
+                if ok and type(sel) == "number" then
+                    hotbarContainer = c
+                    return
+                end
+            end
+        end
+    end
+end
+
+local function bindCharacterManager()
+    local list = FindAllOf("BP_MainCharacterManager_C")
+    if not list then
+        return
+    end
+    for _, m in pairs(list) do
+        if m and m:IsValid() then
+            local name = fullNameOf(m) or ""
+            if string.find(name, "Transient", 1, true) then
+                characterManager = m
+                pcall(function()
+                    local hb = m.HotbarShortcuts
+                    if hb and hb:IsValid() then
+                        hotbarContainer = hb
+                    end
+                end)
+                return
+            end
+        end
+    end
+end
+
+local function bindHealthReceiver()
+    local list = FindAllOf("AC_PlayerHealthReceiverHelper_C")
+    if not list then
+        return
+    end
+    for _, r in pairs(list) do
+        if r and r:IsValid() then
+            local name = fullNameOf(r) or ""
+            if string.find(name, "Transient", 1, true) then
+                healthReceiver = r
+                return
+            end
+        end
+    end
+end
+
+local function rebind()
+    local seenHotbar = {}
+    local seenHealth = {}
+
+    for _, className in ipairs(config.HotbarClasses or {}) do
+        collectClass(className, hotbarWidgets)
+    end
+    for _, className in ipairs(config.HealthClasses or {}) do
+        collectClass(className, healthWidgets)
+    end
+
+    for full, w in pairs(hotbarWidgets) do
+        if w and w:IsValid() then
+            seenHotbar[full] = true
+        end
+    end
+    for full, w in pairs(healthWidgets) do
+        if w and w:IsValid() then
+            seenHealth[full] = true
+        end
+    end
+
+    prune(hotbarWidgets, seenHotbar)
+    prune(healthWidgets, seenHealth)
+
+    bindHotbarContainer()
+    bindCharacterManager()
+    bindHealthReceiver()
+
+    -- re-assert opacity after rebind (mod reload can leave widgets at 0)
+    applyBucket(hotbarWidgets, hotbarHidden)
+    applyBucket(healthWidgets, healthHidden)
+end
+
+local function pollHotbar()
+    if not hotbarContainer or not hotbarContainer:IsValid() then
+        return
+    end
+
+    local ok, sel = pcall(function()
+        return hotbarContainer.CurSelected
+    end)
+    if ok and type(sel) == "number" then
+        if prevHotbarSel ~= nil and sel ~= prevHotbarSel then
+            markHotbar("select " .. tostring(sel))
+        end
+        prevHotbarSel = sel
+    end
+
+    local sig = hotbarSignature(hotbarContainer)
+    if sig and prevHotbarSig ~= nil and sig ~= prevHotbarSig then
+        markHotbar("equip")
+    end
+    if sig then
+        prevHotbarSig = sig
+    end
+end
+
+local function pollHealth()
+    if characterManager and characterManager:IsValid() then
+        local ok, hps = pcall(function()
+            return characterManager.HealthChangePerSecond
+        end)
+        if ok and type(hps) == "number" then
+            -- only act when rate is meaningful (damage or heal in progress)
+            if math.abs(hps) > 0.05 then
+                markHealth(string.format("hps %.2f", hps))
+            end
+            prevHps = hps
+        end
+    end
+
+    if healthReceiver and healthReceiver:IsValid() then
+        local ok, accum = pcall(function()
+            return healthReceiver.AccumHealthInLastSecond
+        end)
+        if ok and type(accum) == "number" then
+            if prevAccum ~= nil and math.abs(accum - prevAccum) > 0.05 then
+                markHealth(string.format("accum %.2f", accum))
+            end
+            prevAccum = accum
+        end
+    end
+end
+
+local function tickGroup(bucket, hiddenFlag, lastAct, label)
+    local count = 0
+    for _ in pairs(bucket) do
+        count = count + 1
+    end
+    if count == 0 then
+        return hiddenFlag
+    end
+
+    local idle = now() - lastAct
+    local wantHidden = idle >= (config.IdleSeconds or 3.0)
+
+    -- always re-assert — game animations overwrite opacity/visibility
+    applyBucket(bucket, wantHidden)
+
+    if wantHidden ~= hiddenFlag then
+        log(string.format("%s %s n=%d idle=%.1fs", wantHidden and "HIDE" or "SHOW", label, count, idle))
+    end
+    return wantHidden
+end
+
+local function tickHide()
+    hotbarHidden = tickGroup(hotbarWidgets, hotbarHidden, lastHotbar, "hotbar")
+    healthHidden = tickGroup(healthWidgets, healthHidden, lastHealth, "health")
+end
+
+local function setupHooks()
+    if hooksReady then
+        return
+    end
+    hooksReady = true
+
+    local function hook(path, kind, reason)
+        local ok, err = pcall(function()
+            RegisterHook(path, function()
+                if kind == "hotbar" then
+                    markHotbar(reason)
+                else
+                    markHealth(reason)
+                end
+            end)
+        end)
+        if ok then
+            log("hook ok " .. reason)
+        else
+            log("hook fail " .. reason .. " " .. tostring(err))
+        end
+    end
+
+    hook("/Script/PenDriverInventory.HotbarContainer:OnShortcutActivated", "hotbar", "activate")
+    hook("/Script/PenDriverInventory.HotbarContainer:HotbarShortcutActivated", "hotbar", "activated")
+    hook("/Script/PenDriverInventory.HotbarContainer:HotbarShortcutSet", "hotbar", "set")
+    hook("/Script/PenDriverInventory.HotbarContainer:OnShortcutCleared", "hotbar", "clear")
+
+    local mgr = "/Game/Systems/Managers/BP_MainCharacterManager.BP_MainCharacterManager_C:"
+    -- NOT SetPlayerHealthChangePerSecond — tick spam
+    -- NOT ApplyFallDamage — fires on every landing, even tiny jumps
+    -- FilterPlayerDamage: only when Incoming Damage > 0
+    pcall(function()
+        RegisterHook(mgr .. "FilterPlayerDamage", function(_, incoming, valid)
+            local function num(v)
+                if type(v) == "number" then
+                    return v
+                end
+                if v ~= nil then
+                    local ok, x = pcall(function()
+                        if v.get then
+                            return v:get()
+                        end
+                        return nil
+                    end)
+                    if ok and type(x) == "number" then
+                        return x
+                    end
+                end
+                return nil
+            end
+            local dmg = num(valid) or num(incoming)
+            if dmg and math.abs(dmg) > 0.5 then
+                markHealth(string.format("dmg %.1f", dmg))
+            end
+        end)
+        log("hook ok filter-dmg")
+    end)
+end
+
+log("loading")
+markHotbar("boot")
+markHealth("boot")
+setupHooks()
+
+pcall(function()
+    RegisterConsoleCommandHandler("savemyoled_dump", function()
+        ExecuteInGameThread(function()
+            log("hps=" .. tostring(prevHps) .. " accum=" .. tostring(prevAccum))
+            log("hotbarSel=" .. tostring(prevHotbarSel))
+            log("hidden hotbar=" .. tostring(hotbarHidden) .. " health=" .. tostring(healthHidden))
+        end)
+        return true
+    end)
+end)
+
+local rebindAccum = 0
+local pollMs = config.PollMs or 100
+local rebindMs = config.RebindMs or 5000
+
+LoopAsync(pollMs, function()
+    ExecuteInGameThread(function()
+        rebindAccum = rebindAccum + pollMs
+        if rebindAccum >= rebindMs then
+            rebindAccum = 0
+            pcall(rebind)
+        end
+        pcall(pollHotbar)
+        pcall(pollHealth)
+        pcall(tickHide)
+    end)
+    return false
+end)
+
+ExecuteInGameThread(function()
+    pcall(rebind)
+    -- force visible on first bind after load/reload
+    hotbarHidden = false
+    healthHidden = false
+    applyBucket(hotbarWidgets, false)
+    applyBucket(healthWidgets, false)
+end)
+
+log("loop started")
