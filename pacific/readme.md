@@ -25,7 +25,7 @@ Pacific Drive/PenDriverPro/Binaries/Win64/
                 └── main.lua
 ```
 
-make sure that `mods.txt` (`PenDriverPro/Binaries/Win64/ue4ss/Mods/`) includes the mod if it doesn't get auto picked up:
+make sure that `mods.txt` (`PenDriverPro/Binaries/Win64/ue4ss/Mods/`) includes the mod:
 
 ```console
 CheatManagerEnablerMod : 0
@@ -38,6 +38,14 @@ BPModLoaderMod : 1
 SaveMyOled : 1
 ; Built-in keybinds, do not move up!
 Keybinds : 1
+```
+
+or create an empty `enabled.txt` inside the `SaveMyOled` directory if load order doesn't matter:
+
+```console
+ue4ss/Mods/SaveMyOled
+├── Scripts
+└── enabled.txt
 ```
 
 ## config
