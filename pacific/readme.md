@@ -34,7 +34,7 @@ ConsoleEnablerMod : 0
 SplitScreenMod : 0
 LineTraceMod : 0
 BPML_GenericFunctions : 0
-BPModLoaderMod : 1
+BPModLoaderMod : 0
 SaveMyOled : 1
 ; Built-in keybinds, do not move up!
 Keybinds : 1
