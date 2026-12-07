@@ -2,8 +2,8 @@
 -- here: <https://github.com/vahrina/hide-huds/tree/main/pacific>
 return {
 	IdleSeconds = 3,
-	PollMs = 33,
-	RebindMs = 5000,
+	TickFrames = 2,
+	RebindSeconds = 10,
 	FadeInSeconds = 0.35,
 	FadeOutSeconds = 0.55,
 	Debug = false,

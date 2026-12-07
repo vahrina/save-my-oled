@@ -254,8 +254,7 @@ local function collectAlwaysHide()
 					local child = parent
 					if spec.child then
 						pcall(function()
-							child = parent[spec.child]
-								or (parent.WidgetTree and parent.WidgetTree[spec.child])
+							child = parent[spec.child] or (parent.WidgetTree and parent.WidgetTree[spec.child])
 						end)
 					end
 					if child and child:IsValid() then
@@ -272,19 +271,37 @@ local function collectAlwaysHide()
 	prune(alwaysHideWidgets, seen)
 end
 
-local function rebind()
-	for _, className in ipairs(config.HotbarClasses or {}) do
-		collectClass(className, hotbarWidgets)
+local function bucketHasLive(bucket)
+	for _, w in pairs(bucket) do
+		if w and w:IsValid() then
+			return true
+		end
 	end
-	for _, className in ipairs(config.HealthClasses or {}) do
-		collectClass(className, healthWidgets)
-	end
-	for _, className in ipairs(config.MissionClasses or {}) do
-		collectClass(className, missionWidgets)
-	end
+	return false
+end
+
+local function rebind(force)
 	markLive(hotbarWidgets)
 	markLive(healthWidgets)
 	markLive(missionWidgets)
+
+	-- FindAllOf is expensive on PD; only rescan when missing or forced
+	if force or not bucketHasLive(hotbarWidgets) then
+		for _, className in ipairs(config.HotbarClasses or {}) do
+			collectClass(className, hotbarWidgets)
+		end
+	end
+	if force or not bucketHasLive(healthWidgets) then
+		for _, className in ipairs(config.HealthClasses or {}) do
+			collectClass(className, healthWidgets)
+		end
+	end
+	if force or not bucketHasLive(missionWidgets) then
+		for _, className in ipairs(config.MissionClasses or {}) do
+			collectClass(className, missionWidgets)
+		end
+	end
+
 	collectAlwaysHide()
 	bindManagers()
 	applyBucket(alwaysHideWidgets, true)
@@ -458,29 +475,26 @@ pcall(function()
 	end)
 end)
 
-local rebindAccum = 0
-local pollMs = config.PollMs or 100
-local rebindMs = config.RebindMs or 5000
+local rebindEvery = config.RebindSeconds or 10
+local nextRebind = now() + 1.0
+local tickFrames = config.TickFrames or 2
 
-LoopAsync(pollMs, function()
-	ExecuteInGameThread(function()
-		local t = now()
-		local dt = math.min(math.max(t - lastTick, 0), MAX_DT)
-		lastTick = t
-		rebindAccum = rebindAccum + pollMs
-		if rebindAccum >= rebindMs then
-			rebindAccum = 0
-			pcall(rebind)
-		end
-		pcall(pollHotbar)
-		pcall(pollHealth)
-		pcall(tickHide, dt)
-	end)
-	return false
+-- game-thread frame loop; avoid LoopAsync+ExecuteInGameThread queue pileup
+LoopInGameThreadAfterFrames(tickFrames, function()
+	local t = now()
+	local dt = math.min(math.max(t - lastTick, 0), MAX_DT)
+	lastTick = t
+	if t >= nextRebind then
+		nextRebind = t + rebindEvery
+		pcall(rebind, false)
+	end
+	pcall(pollHotbar)
+	pcall(pollHealth)
+	pcall(tickHide, dt)
 end)
 
 ExecuteInGameThread(function()
-	pcall(rebind)
+	pcall(rebind, true)
 	hotbarHidden, healthHidden, missionHidden = false, false, true
 	applyBucket(hotbarWidgets, false)
 	applyBucket(healthWidgets, false)
