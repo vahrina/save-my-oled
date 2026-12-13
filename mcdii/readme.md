@@ -1,5 +1,7 @@
 ## what hides
 
+> for minecraft dungeons 2, default public version @ dec 1, 2026 - [build 26808837](https://steamdb.info/patchnotes/26808837/)/1.2.2.0_53772314:releases/r3h0:9c224210bddc8ed406d755ae868b497e9d72d11d
+
 all top-level widgets, meaning elements marked with `[top]` in the widget scan
 
 the visibility change is instant & not based on a timer, unlike a fading one from [other mods](https://github.com/vahrina/hide-huds)
@@ -13,27 +15,46 @@ the hotkey is `right alt`, if you want to change this please refer to [compiling
 ## requirements
 
 - [blueprint loader](https://www.nexusmods.com/minecraftdungeons2/mods/2)
-- to build: unreal engine 5.6.x, `retoc.exe` & `repak.exe` from [here](https://www.nexusmods.com/minecraftdungeons2/mods/2?tab=files&file_id=24)
+- to build: unreal engine 5.6.x from epic games, `retoc.exe` & `repak.exe` from [BlueprintModTemplate](https://www.nexusmods.com/minecraftdungeons2/mods/2)
 
 ## building
 
-run from `src/`:
+place the `Tools` directory from `BlueprintModTemplate` -> `src`, which should look like this:
 
-```sh
-python build_mod.py HideHud --install
+```console
+mcdii/src/
+├── Dungeons
+│   ├── Content
+│   │   └── Mods
+│   │       └── SaveMyOled
+│   │           └── ModActor.uasset
+│   └── Dungeons.uproject
+├── Tools
+│   ├── repak.exe
+│   └── retoc.exe
+└── build_mod.py
 ```
 
-running the above command will install it to the default location: `Dungeons/Content/Paks/~mods/HideHud`
+> although including an `.exe` isn't the brightest idea, i'll leave them in an archive. compare hashes from the official download if worried, or replace them from your own download
+
+then run from `src`:
+
+```sh
+python build_mod.py SaveMyOled --install
+```
+
+running the above command will install it to the default location: `Dungeons/Content/Paks/~mods/SaveMyOled`
 
 if the game or engine is somewhere else, f.e.:
 
 ```sh
-python build_mod.py HideHud --install --game "D:/Games/Minecraft Dungeons II" --engine "X:/UE_5.6"
+python build_mod.py SaveMyOled --install --game "D:/Games/Minecraft Dungeons II" --engine "X:/UE_5.6"
 ```
 
+> [!warning]
 > yes, windows paths use `\`, adjust it! looks ugly everywhere unfortunately
 
-you may also omit every given flag & manually copy the built output from `src/Build/HideHud/` into  `Dungeons/Content/Paks/~mods`
+you may also omit every given flag & manually copy the built output from `src/Build/SaveMyOled/` into  `Dungeons/Content/Paks/~mods`
 
 ## changing the keybind
 
