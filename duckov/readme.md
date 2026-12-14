@@ -1,6 +1,6 @@
 ## what hides
 
-> for duckov v2.3.30
+> for escape from duckov, default public version @ jul 2, 2026 - [build](https://steamdb.info/patchnotes/24013657/)/v2.3.30
 
 escape from duckov has one big `HUDCanvas`. this mod fades every direct child of that root after a few seconds of no "interesting" input, then brings it back when you press something that is not movement/fire/crouch
 

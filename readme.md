@@ -8,3 +8,6 @@ this repo mainly contains w**AI**t coded slop to quickly get rid of the hud in g
 - [terraria](terraria)
 
 you may also get already [compiled binaries](https://github.com/vahrina/hide-huds/releases/latest) if building from source is not your thing
+
+> [!warning]
+> all games are from steam - other launchers may be incompatible

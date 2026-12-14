@@ -1,6 +1,6 @@
 ## what hides
 
-> for pacific drive, default public version @ feb 23, 2026 - [build 21896301](https://steamdb.info/patchnotes/21896301/)/1.0.2d
+> for pacific drive, default public version @ feb 23, 2026 - [build 21896301](https://steamdb.info/patchnotes/21896301/)/1.14.0
 
 | element | shows when |
 |---|---|
